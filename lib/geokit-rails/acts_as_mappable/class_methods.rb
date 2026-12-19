@@ -23,7 +23,7 @@ module Geokit
           options,
           normalize_point_to_lat_lng(options[:origin]),
           options[:units] || default_units)
-        with_latlng.where(bound_conditions(bounds)).
+        with_latlng.where(bound_conditions(bounds, true)).
           where(distance_conditions(options))
       end
       alias inside within
@@ -146,16 +146,39 @@ module Geokit
       #  finder_needs_type_condition? ? @_geokit_relation.where(type_condition) : @_geokit_relation
       #end
 
-      # If it's a :within query, add a bounding box to improve performance.
-      # This only gets called if a :bounds argument is not otherwise supplied.
+      # The box is only a prefilter. It must enclose the entire search circle.
       def formulate_bounds_from_distance(options, origin, units)
-        distance = options[:within] if options.has_key?(:within) && options[:within].is_a?(Numeric)
-        distance = options[:range].last-(options[:range].exclude_end?? 1 : 0) if options.has_key?(:range)
-        if distance
-          Geokit::Bounds.from_point_and_radius(origin,distance,:units=>units)
+        distance = options[:within]
+        return unless distance.is_a?(Numeric) && distance >= 0
+
+        earth_radius = units_sphere_multiplier(units)
+        raise ArgumentError, "#{units} is an unsupported unit of length." unless earth_radius
+
+        lat, lng = origin.lat.to_f, origin.lng.to_f
+        if (options[:formula] || default_formula) == :flat
+          lat_delta = distance.to_f / units_per_latitude_degree(units)
+          lng_delta = distance.to_f / units_per_longitude_degree(lat, units)
+          west, east = lng - lng_delta, lng + lng_delta
         else
-          nil
+          angular_radius = distance.to_f / earth_radius
+          lat_delta = rad2deg(angular_radius)
+          west, east = spherical_longitude_bounds(lat, lng, angular_radius)
         end
+
+        Geokit::Bounds.normalize([lat - lat_delta, west], [lat + lat_delta, east])
+      end
+
+      def spherical_longitude_bounds(lat, lng, angular_radius)
+        latitude = deg2rad(lat)
+        # A circle reaching either pole intersects every meridian.
+        return [-180, 180] if latitude.abs + angular_radius >= Math::PI / 2
+
+        # At the tangent meridian, sin(delta) * cos(latitude) = sin(angular_radius).
+        delta = rad2deg(Math.asin(Math.sin(angular_radius) / Math.cos(latitude)))
+        west, east = lng - delta, lng + delta
+        west += 360 if west <= -180
+        east -= 360 if east >= 180
+        [west, east]
       end
 
       def distance_conditions(options)

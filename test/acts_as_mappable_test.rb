@@ -108,6 +108,42 @@ class ActsAsMappableTest < GeokitTestCase
     assert_equal 5, locations.count
   end
 
+  def test_within_includes_the_eastern_edge_of_a_spherical_circle
+    # 99.997 km away, just east of the endpoint reached by heading due east.
+    inside = Location.create!(company: @starbucks, lat: 35.004933, lng: 140.096864)
+    # Inside the bounding box, but outside the circle.
+    Location.create!(company: @starbucks, lat: 35.5, lng: 140)
+
+    assert_equal [inside], Location.within(100, origin: [35, 139], units: :kms).to_a
+  end
+
+  def test_within_uses_the_flat_distance_scale_for_the_bounding_box
+    # 4.997 km with the flat formula, but over 5 km on the sphere.
+    inside = Location.create!(company: @starbucks, lat: 35.044948, lng: 139)
+
+    assert_equal [inside], Location.within(5, origin: [35, 139], units: :kms, formula: :flat).to_a
+  end
+
+  def test_within_crosses_the_date_line_in_both_directions
+    east = Location.create!(company: @starbucks, lat: 0, lng: 179.99)
+    west = Location.create!(company: @starbucks, lat: 0, lng: -179.99)
+
+    assert_includes Location.within(5, origin: east, units: :kms), west
+    assert_includes Location.within(5, origin: west, units: :kms), east
+  end
+
+  def test_within_searches_all_longitudes_when_the_circle_reaches_a_pole
+    inside = Location.create!(company: @starbucks, lat: 89.9, lng: 160)
+
+    assert_equal [inside], Location.within(25, origin: [89.9, 0], units: :kms).to_a
+  end
+
+  def test_within_zero_includes_the_origin
+    origin = Location.create!(company: @starbucks, lat: 0, lng: 0)
+
+    assert_equal [origin], Location.within(0, origin: [0, 0]).to_a
+  end
+
   def test_find_within_with_column_as_distance
     locations = Location.joins(:company).within(Company.arel_table[:max_distance], origin: @loc_a)
     assert_equal 4, locations.to_a.size

@@ -1,3 +1,7 @@
+## Unreleased
+
+* Fix `within` excluding nearby locations at the edges of the search area, across the date line and near the poles
+
 ## 2.5.2
 
 * Add support for the Trilogy MySQL adapter
